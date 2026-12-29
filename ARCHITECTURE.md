@@ -1,53 +1,55 @@
-# Karnova — Mimari
+# Karnova: Mimari
 
-Bu doküman, platformun katmanlarını, veri modelini ve arkasındaki mühendislik kararlarını açıklar. Kaynak kod özel bir depoda tutulur; buradaki anlatım kodun yapısını birebir yansıtır.
+Bu belge platformun katmanlarını, veri modelini ve arkasındaki mühendislik kararlarını açıklar. Kaynak kod özel bir depoda tutulur. Sayılar **30 Aralık 2026** tarihinde güncel ana daldan alınmıştır.
 
 ## İçindekiler
 
 - [Genel Yapı](#genel-yapı)
+- [Katmanlar](#katmanlar)
 - [Veri Modeli](#veri-modeli)
-- [Çok Kiracılı İzolasyon](#çok-kiracılı-izolasyon)
-- [İstek Yaşam Döngüsü](#istek-yaşam-döngüsü)
-- [Projeksiyon Motoru](#projeksiyon-motoru)
-- [AI Katmanı](#ai-katmanı)
-- [RAG Boru Hattı](#rag-boru-hattı)
+- [Kurumlar arası izolasyon](#kurumlar-arası-izolasyon)
+- [Bir isteğin yolu](#bir-isteğin-yolu)
+- [Net ve Sıralama Tahmini](#net-ve-sıralama-tahmini)
+- [Asistan](#asistan)
 - [Test Stratejisi](#test-stratejisi)
 - [Dağıtım](#dağıtım)
-- [AI Destekli Geliştirme Süreci](#ai-destekli-geliştirme-süreci)
+- [Yapay Zekâ Destekli Geliştirme](#yapay-zekâ-destekli-geliştirme)
 - [Bilinçli Ödünler](#bilinçli-ödünler)
 
 ---
 
 ## Genel Yapı
 
-Tek bir Django uygulaması (`egitim_modulu`) tüm iş mantığını barındırır; proje paketi yapılandırma ve yönlendirmeden sorumludur. Bu, "her özelliğe bir app" yaklaşımına göre bilinçli bir tercihtir: modeller arası ilişki yoğunluğu çok yüksek (öğrenci → sınıf → kurum → deneme → kazanım zinciri neredeyse her sorguda birlikte geçiyor), app sınırı koymak `ForeignKey` yönlerini ve migration sırasını gereksiz karmaşıklaştırırdı.
+Karnova tek parça (monolit) bir Django projesidir ve iki uygulamadan oluşur:
+
+- **`egitim_modulu`**: öğrenci, öğretmen, rehber, veli ve kurum yöneticisinin kullandığı her şey.
+- **`platform_admin`**: platformun kendi yönetimi. Kurumlar, üyeler, denetim kaydı ve sistem durumu buradadır.
+
+Monolit bilinçli bir tercihtir. Öğrenci, sınıf, kurum, deneme ve kazanım kayıtları neredeyse her sorguda birlikte geçer; bunları ayrı servislere bölmek tek geliştiricili bir projeye karşılıksız yük getirirdi.
 
 ```mermaid
 flowchart TB
     subgraph client["İstemci"]
-        B["Tarayıcı — Django Template + Bootstrap"]
-        M["Mobil kabuk — Android TWA / Capacitor"]
+        B["Tarayıcı: Django şablonları ve Bootstrap"]
+        M["Mobil kabuk projeleri: Android TWA, Capacitor"]
     end
 
-    subgraph web["Django Uygulama Katmanı"]
-        R["Yönlendirme — 185 route"]
-        V["View katmanı — rol kontrolü + iş mantığı"]
-        SVC["Servisler — sınav, içerik, e-posta, depolama"]
+    subgraph web["Django"]
+        R["Yönlendirme: 337 adres"]
+        V["Görünüm katmanı: yetki, istek, yanıt"]
+        SVC["Servis katmanı: iş kuralları"]
+        K["Hesap motoru: deterministik tahmin"]
+        AI["Asistan: hazır cevaplar, araçlar, kota"]
     end
 
-    subgraph domain["Alan Mantığı"]
-        K["Projeksiyon motoru — deterministik, AI'sız"]
-        AI["AI yönlendirici + ajanlar"]
-        T["Function-calling araç katmanı"]
-    end
+    DB[("PostgreSQL: 106 model")]
 
-    subgraph ext["Dış Servisler"]
+    subgraph ext["Dış servisler"]
         G["Gemini API"]
-        S["S3 uyumlu dosya depolama"]
-        O["Google OAuth"]
+        S["S3 uyumlu depolama"]
+        O["Google ile giriş"]
+        E["E-posta"]
     end
-
-    DB[("PostgreSQL — 60 model")]
 
     B --> R
     M --> R
@@ -55,169 +57,176 @@ flowchart TB
     V --> SVC
     V --> K
     V --> AI
-    AI --> T
-    T --> DB
+    SVC --> DB
     K --> DB
+    AI --> DB
     V --> DB
-    SVC --> S
     AI --> G
+    SVC --> S
+    SVC --> E
     R --> O
 ```
 
-İki nokta bu şemada bilinçli:
+---
 
-1. **Projeksiyon motoru AI'ya bağlı değil.** En sık görüntülenen özellik, en pahalı ve en kırılgan bağımlılıktan (harici LLM API'si) yalıtılmıştır.
-2. **AI araç katmanı veritabanına doğrudan erişir, ama view katmanının yetki bağlamıyla.** Araçlar serbest parametre almaz; kimin adına çalıştıkları çağrı anında sabitlenir.
+## Katmanlar
+
+| Katman | Sorumluluk | Boyut |
+|---|---|---|
+| Görünüm | Yetkiyi denetler, isteği okur, sayfa ya da JSON döner | 76 dosya, yaklaşık 17.500 satır |
+| Servis | İş kuralını uygular; istek ve yanıt nesnelerini bilmez | 152 dosya, yaklaşık 23.000 satır |
+| Model | Veriyi ve kısıtlarını tanımlar | 106 model, 155 göç dosyası |
+| Şablon | Arayüz | 247 dosya |
+
+Bağımlılık tek yönlüdür: görünüm servisi çağırır, servis görünümü çağırmaz. Geçiş tamamlanmış değildir; bazı görünümler veritabanına hâlâ doğrudan erişir. Bu borç bir taban dosyasında sayılıdır ve test, sayının artmasına izin vermez.
 
 ---
 
 ## Veri Modeli
 
-60 model, yedi alan kümesinde:
+106 modelin 94'ü `egitim_modulu`, 12'si `platform_admin` uygulamasındadır. Başlıca kümeler:
 
-| Küme | Modeller (örnek) | Sorumluluk |
+| Küme | Örnek modeller | Sorumluluk |
 |---|---|---|
-| **Kurum ve kimlik** | `Company`, `Classroom`, `Instructor`, `ClassScheduleLesson`, `AttendanceSession`, `AttendanceRecord` | Kurum → şube → kullanıcı hiyerarşisi, rol çözümleme, yoklama |
-| **Müfredat ve içerik** | `Kazanim`, `Course`, `CourseMaterial`, `SlideSet`, `SlideContent`, `Question`, `Choice`, `Enrollment`, `LessonVideo` | Ders, materyal, soru bankası, kazanım ağacı |
-| **Ölçme ve analiz** | `MockExam`, `MockExamResult`, `SubjectScore`, `QuizAttempt`, `TopicProgress`, `StudentGoal`, `StudyDNA` | Deneme sonuçları, branş netleri, konu/kazanım bazlı ilerleme |
-| **AI ve RAG** | `ChatSession`, `ChatMessage`, `CourseResource`, `ResourceChunk`, `ContentGenerationSession`, `DailyAIUsage` | Sohbet geçmişi, kaynak parçaları ve vektörleri, kullanım kotası |
-| **Çalışma ve oyunlaştırma** | `StudySchedule`, `DailyQuest`, `Flashcard`, `Skill`, `StudentSkill`, `DailyStudyLog`, `Achievement`, `StudentAction` | Program, tekrar, seri, rozet, yetenek ağacı, aksiyon günlüğü |
-| **Etkileşim** | `ClassroomPost`, `DiscussionThread`, `SubjectPost`, `LiveSession`, `LiveQuestion`, `Notification` | Forum, şube duvarı, canlı oturum soruları, bildirim |
-| **Rehberlik** | `GuidanceNote`, `StudentNote`, `StudyNote` | Rehberlik kaydı, öğrenci ve materyal notları |
+| **Kurum ve kimlik** | `Company`, `Classroom`, `Instructor`, `ClassScheduleLesson`, `AttendanceSession`, `AttendanceRecord` | Kurum, sınıf ve kullanıcı ilişkisi, program, yoklama |
+| **Müfredat ve içerik** | `Kazanim`, `Course`, `CourseMaterial`, `CuratedVideo`, `UnitBook`, `TopicSummary` | Kazanım listesi, ders, materyal, konu kaynakları |
+| **Ölçme** | `MockExam`, `MockExamResult`, `PersonalExamResult`, `QuizTest`, `QuizTestRun`, `QuizAttempt` | Deneme sonuçları, süreli testler, cevaplar |
+| **Çalışma** | `StudentAction`, `StudySchedule`, `StudySession`, `DailyStudyLog`, `KazanimDurum`, `FlashcardDeck`, `NotebookPage` | Görev, plan, çalışma kaydı, kazanım durumu, tekrar |
+| **Rehberlik ve veli** | `GuidanceNote`, `CoachingMeeting`, `GoalContract`, `VeliMesajKonusu`, `AIConsent` | Görüşme, hedef, veli iletişimi, rıza |
+| **Etkileşim** | `DiscussionThread`, `SubjectPost`, `LiveSession`, `PeerSession`, `Notification` | Forum, canlı soru-cevap, akran çalışması, bildirim |
+| **Asistan** | `ChatSession`, `ChatMessage`, `AssistantDraft`, `DailyAIUsage` | Yazışma, onay bekleyen taslak, kullanım sayacı |
+| **Platform** | `CompanyLifecycle`, `PlatformAuditLog`, `HesapSilmeTalebi`, `SistemHatasi` | Kurum yaşam döngüsü, denetim kaydı, silme talebi, hata izleme |
 
-**Kazanım ağacı ayrı bir model olarak tutulur** (`Kazanim`: sınav türü / ders / ünite / kod / ad) ve hem sorulara hem materyallere hem de ilerleme kayıtlarına isteğe bağlı yabancı anahtarla bağlanır. Bu, "öğrenci matematikte zayıf" gibi kaba bir çıktı yerine "ikinci dereceden denklemlerin kökleri kazanımında zayıf, ve bu kazanımı çalışacağı şu materyal var" zincirini kurar. Nullable tutulması, mevcut içeriğin etiketlenmesini geriye dönük ve kademeli yapabilmek içindir.
+**Kazanım ayrı bir modeldir** (`Kazanim`: sınav türü, ders, ünite, kod, ad). Sorular, testler ve ilerleme kayıtları ona isteğe bağlı bir yabancı anahtarla bağlanır. Böylece "matematikte zayıf" yerine hangi kazanımda zorlanıldığı söylenebilir. Bağın boş kalabilmesi, eski içeriğin kademeli etiketlenmesine izin verir.
 
-**Branş şişmesinden kaçınma.** Deneme sonuçlarında sınav türüne göre 6 ile 11 arasında değişen branş neti var. Her branş için ayrı kolon açmak yerine tür bazlı JSON alanları (`ayt_nets`, `lgs_nets`) kullanıldı: şema sabit kaldı, yeni sınav türü eklemek migration gerektirmiyor.
-
----
-
-## Çok Kiracılı İzolasyon
-
-Aynı veritabanında birden çok kurum barınır. Bir kurumun kullanıcısı, başka bir kurumun öğrencisini, sınıfını veya deneme sonucunu **hiçbir yoldan** görmemelidir. Bu, ürünün en kritik güvenlik sınırı: ihlal, ticari olarak onarılamaz.
-
-Üç katmanlı savunma:
-
-1. **Sorgu düzeyi.** Öğrenci, sınıf, deneme ve sonuç sorgularının hepsi kullanıcının kurumuyla filtrelenir. Yetki, nesneye erişildikten sonra kontrol edilmez — sorgu kapsamı baştan daraltılır.
-2. **AI araç düzeyi.** Asistanın veritabanı araçları serbest kimlik parametresi kabul etmez. Öğrenci araçları closure ile o kullanıcıya sabitlenir; öğretmen araçları kurum bağlamıyla üretilir. Model bir başkasının kimliğini isteyecek bir çağrı üretse bile araç katmanı böyle bir parametre tanımıyor. Bu, prompt injection denemeleriyle sınandı.
-3. **Commit düzeyi otomasyon.** Kod diff'inde izolasyon filtresi eksik sorgu arayan bir kontrol git hook'una bağlıdır ve ihlalde commit'i durdurur. Güvenlik sınırı, kod inceleyen insanın dikkatine bırakılmamıştır.
-
-Ayrıca izolasyon davranışı, kendi test dosyasında regresyon testleriyle sabitlenmiştir; sınır bir kez kazanıldıktan sonra sessizce kaybedilemez.
+**Branş netleri.** AYT ve LGS branşları sınav türüne göre değiştiği için ayrı kolonlar yerine JSON alanlarında tutulur (`ayt_nets`, `lgs_nets`).
 
 ---
 
-## İstek Yaşam Döngüsü
+## Kurumlar arası izolasyon
 
-Tipik bir öğrenci gösterge paneli isteği:
+Aynı veritabanında birden çok kurum bulunur. Bir kurumun kullanıcısı başka bir kurumun öğrencisini, sınıfını ya da sonucunu görmemelidir. Savunma üç katmanlıdır:
+
+1. **Sorgu.** Kayıt önce bulunup sonra denetlenmez; sorgunun kendisi kullanıcının kurumu ve ilişkisiyle daraltılır. Ortak yardımcılar bir servis modülünde toplanmıştır.
+2. **Asistan araçları.** Öğrenci araçları o kullanıcıya sabitlenir ve başka bir kullanıcı adı kabul etmez. Personel araçları kurum ve sınıf kapsamıyla üretilir.
+3. **Otomatik denetim.** Bir test takımı bütün adresleri her rol için dener ve başka kurumun kaydına erişilemediğini doğrular. Kurumlar arası erişim için ayrıca kendi regresyon testleri vardır.
+
+Bu denetimler her gönderimde sürekli entegrasyonda çalışır.
+
+---
+
+## Bir isteğin yolu
+
+Öğrencinin deneme analizi sayfası:
 
 ```mermaid
 sequenceDiagram
     participant U as Öğrenci
-    participant V as View
-    participant P as Profil / rol çözümleme
-    participant K as Projeksiyon motoru
+    participant V as Görünüm
+    participant K as Hesap motoru
     participant DB as Veritabanı
 
-    U->>V: GET /dashboard
-    V->>P: Kullanıcı profili ve rolü
-    P-->>V: rol=öğrenci, kurum, sınıf düzeyi
-    V->>DB: Bu öğrencinin deneme sonuçları (kurum filtreli)
-    DB-->>V: Sonuç kümesi
-    V->>K: compute(sonuçlar, sınıf düzeyi, hedef)
-    K-->>V: Net/puan/sıralama bandı + en zayıf ders
-    V->>DB: Zayıf kazanımlar → ustalaşılmamış materyaller
-    DB-->>V: Öneri listesi
-    V-->>U: Panel (projeksiyon kartı + kişisel öneriler)
+    U->>V: Deneme analizi sayfasını açar
+    V->>V: Oturum ve rol denetimi
+    V->>DB: Bu öğrencinin deneme sonuçları
+    DB-->>V: Sonuçlar
+    V->>K: Tahmin iste
+    K->>DB: Denemeler, hedef, okul düzeyi
+    DB-->>K: Kayıtlar
+    alt Yeterli deneme var
+        K-->>V: Net aralığı ve sıralama tahmini
+    else Yeterli deneme yok
+        K-->>V: Yetersiz veri
+    end
+    V->>DB: Yanlış yapılan kazanımlar ve uygun alıştırmalar
+    DB-->>V: Öneriler
+    V-->>U: Net eğrisi, ders kırılımı, öneriler
 ```
 
-Sınıf düzeyi, hangi sınav rejiminin (ortaokul → LGS, lise → YKS) uygulanacağını belirler ve motorun dallanma anahtarıdır. Sınıfı belirsiz bir öğrenciye tahmin üretmek yerine, veri eksikliği açıkça arayüzde bildirilir — yanlış bir tahmin, tahmin yokluğundan daha zararlıdır.
+Öğrencinin okul düzeyi hangi sınavın uygulanacağını belirler: ortaokulda LGS, lisede YKS (TYT ve AYT).
 
 ---
 
-## Projeksiyon Motoru
+## Net ve Sıralama Tahmini
 
-Bağımsız, saf bir modül: girdi olarak geçmiş deneme sonuçlarını alır, çıktı olarak tahmin bandı üretir. Harici çağrı yapmaz, rastgelelik içermez, aynı girdi için her zaman aynı çıktıyı verir.
+Bağımsız bir hesap modülüdür. Dış servis çağırmaz, rastgelelik içermez, aynı kayıtlar için aynı sonucu verir.
 
-**Yöntem.** Branş netleri ağırlıklandırılıp sınav türüne göre toplam gösterge üretilir; geçmiş denemelerin eğimi en küçük kareler ile hesaplanır ve dar bir belirsizlik payı eklenir. Tek veri noktası varsa trend üretmek yerine yalnızca mevcut durum ve en zayıf ders raporlanır.
+**Yöntem.** Denemelerin toplam netine en küçük kareler yöntemiyle bir eğim uydurulur. Son net, bu eğimin yarısı kadar ileri taşınır ve bir belirsizlik payı eklenir. Pay, deneme sayısı arttıkça daralır. TYT için en az iki deneme gerekir; yoksa tahmin yerine verinin yetersiz olduğu söylenir.
 
-**Kalibrasyon.** Net → puan → sıralama dönüşümü, uydurulmuş katsayılarla değil, resmî 2025 verilerinden türetilmiş arama tablolarıyla yapılır. Bu noktaya bir araştırma sonucu varıldı: gerçek sınav puanı o yılki tüm aday dağılımına göre standardize edildiği için "net × katsayı" biçimindeki basit formüller sistematik olarak şişiyor (denenen bir yaklaşım tam netlerde %30'un üzerinde sapma verdi). Bunun yerine gerçek veri noktaları hasat edilip tablolara gömüldü ve doğrulama, bilinen girdi/çıktı çiftleriyle yapıldı. Tahmin niteliği taşıyan tablolar arayüzde açıkça "tahmini" olarak etiketlenir.
+**Dönüşüm tabloları.** Netten puana ve sıralamaya geçiş, çevrim içi bir puan hesaplama sitesinden derlenen 2025 örnek noktaları arasında doğrusal ara değer bulunarak yapılır. Tablolar resmî bir kurumun yayını değildir. Farklı yılların zorluk ve aday dağılımı değiştiği için sonuç kesin değildir ve arayüzde "tahmin" olarak gösterilir. Tahminin gerçek sınav sonuçlarına göre doğruluğu henüz ölçülmemiştir.
 
-**Neden AI değil.** Bu hesabın belirsiz olması kabul edilebilir değil: bir öğrenciye "bu gidişle şu sıralamayı alırsın" demek güven gerektirir. Deterministik bir motor test edilebilir, açıklanabilir ve ücretsizdir. LLM'e devredilse üç özellik de kaybedilirdi.
-
----
-
-## AI Katmanı
-
-**Yönlendirme.** Kullanıcı mesajı önce maliyetsiz bir anahtar kelime yönlendiricisinden geçer ve uygun ajana (ders anlatımı, rehberlik, sınav yorumu, program, yönetim, navigasyon, dil, oyunlaştırma) atanır. Yönlendirme için model çağrısı yapılmaz — niyet tespiti gibi basit bir işi bir LLM turuna ödemek gereksizdir.
-
-**Kimlik kararı.** Asistan bilinçli olarak "her şeyi anlatan öğretmen" değil, **kişisel akademik yönetici** olarak konumlandırıldı: "neye çalışayım", "programımı kur", "nerede geriyim". Gerekçe iki yönlü: genel amaçlı sohbet modelleriyle konu anlatımında yarışmak savunulabilir bir üstünlük değil, ve yönetici kullanım kalıbı öğrenci başına mesaj sayısını düşürerek birim maliyeti öngörülebilir kılıyor.
-
-**Function calling ve manuel döngü kontrolü.** Araç katmanı, asistanın canlı veri okumasını sağlar (netler, zayıf kazanımlar, program, sınıf ortalaması). SDK'nın otomatik fonksiyon çağırma modu **kapatıldı** ve çağrı döngüsü elle yönetiliyor. Sebebi somut: otomatik mod, tanımlı olmayan fonksiyon adları üretebiliyor ve bu, sohbet akışını çalışma zamanı hatasıyla düşürüyordu. Döngü elde tutulduğunda tanımsız çağrı sessizce reddedilip modele geri bildirim veriliyor.
-
-**Kota ve maliyet.** Günlük kullanım sayacı rol bazlıdır ve yalnızca gerçek model çağrılarını sayar; deterministik kısayollar sayaca girmez. Model zinciri, kota veya hız sınırı hatasında daha hafif modele düşer.
-
-**Süreklilik.** Ayrı bir "hafıza" modeli eklemek yerine, mevcut çözüm denemesi kayıtlarından son iki haftanın karşılaştırması türetilip bağlama eklenir. Böylece asistan "geçen haftaya göre bu konuda düzelmişsin" diyebilir; yeni şema ve senkronizasyon yükü olmadan.
+**Neden yapay zekâ değil?** Öğrencinin gördüğü bir sayı açıklanabilir ve test edilebilir olmalıdır. Aynı veriye farklı sonuç veren bir yöntem bunu sağlayamaz.
 
 ---
 
-## RAG Boru Hattı
+## Asistan
+
+Asistan yardımcı bir bileşendir; plan, görev, deneme ve kazanım ekranları onsuz çalışır.
+
+**Sıra.** Bir mesaj önce maliyetsiz yollardan geçer:
 
 ```mermaid
 flowchart LR
-    F["Yüklenen dosya — PDF / DOCX / PPTX / TXT"] --> E["Metin çıkarma"]
-    E --> C["Parçalama → ResourceChunk"]
-    C --> V["Embedding vektörü"]
-    V --> DB[("Saklanan vektörler")]
-    Q["Kullanıcı sorusu"] --> QV["Soru vektörü"]
-    QV --> SIM["Cosine benzerlik + güven eşiği"]
-    DB --> SIM
-    SIM --> A["Yanıt: yalnızca kaynaklara dayalı"]
+    M["Mesaj"] --> H{"Hazır cevap var mı?"}
+    H -- Evet --> C1["Kayıttan cevap: gezinme, istatistik, sınıf özeti"]
+    H -- Hayır --> R{"Rıza ve kota uygun mu?"}
+    R -- Hayır --> C2["Neden kapalı olduğu söylenir"]
+    R -- Evet --> G["Gemini ve yetkili araçlar"]
+    G --> C3["Cevap"]
 ```
 
-Güven eşiği altında kalan sorularda model serbest cevap üretmek yerine kaynakta bilgi bulunmadığını bildirir. Eğitim bağlamında yanlış ama kendinden emin bir cevabın maliyeti, cevapsızlıktan yüksektir.
+**Araçlar.** Model veritabanına doğrudan erişmez; tanımlı araçları çağırır. Araç listesi role göre kurulur.
+
+**Elle yönetilen araç döngüsü.** SDK'nın otomatik fonksiyon çağırma özelliği kapalıdır. Model bazen var olmayan bir fonksiyon adı üretebiliyor ve otomatik kip bu durumda isteği hataya düşürüyordu. Döngü uygulamada olduğunda tanınmayan çağrı çalıştırılmaz, modele bildirilir ve akış sürer. Tur sayısı, toplam süre ve bir mesajda yazılabilecek kayıt sayısı sınırlıdır.
+
+**Kota.** Günlük ve haftalık sınır role göre değişir. Hazır cevaplar kotadan düşmez. Model yoğunluk hatası verirse istek kısa aralıkla yinelenir, sonra yedek modele geçilir.
+
+**Kaynak bağlamı.** Asistan, soruyla metin benzerliği en yüksek olan ders belgesi parçalarını ve öğrencinin kendi notlarını isteğe ekler. Vektör ve kosinüs benzerliğiyle çalışan ikinci bir yol kodda vardır, ancak genel kullanıma açılmış bir ekranı yoktur.
 
 ---
 
 ## Test Stratejisi
 
-20 dosyada 339 test. Dosyalar özellik değil **risk sınırı** bazında ayrılmıştır:
+338 dosyada 5.237 test fonksiyonu vardır. Son tam koşuda (26 Aralık 2026) 5.311 test çalıştı; hata çıkmadı, 24 test atlandı.
 
-| Dosya teması | Neyi koruyor |
+| Takım | Neyi koruyor |
 |---|---|
-| Güvenlik regresyonları | Bir kez kapatılan açığın geri gelmemesi |
-| Kurumlar arası izolasyon | En kritik sınır: kiracı sızıntısı |
-| Kurum yönetimi (öğrenci/öğretmen/sınıf) | Rol bazlı CRUD yetkileri |
-| Projeksiyon motoru | Matematiksel doğruluk, bilinen girdi/çıktı çiftleri |
-| AI asistan | Araç sözleşmeleri, kota, yanıt işleme |
-| Deneme yönetimi | Toplu içe aktarma, branş eşleme |
-| Dosya depolama | Yükleme/erişim yolları |
-| Demo hazırlık ve kapalı döngü | Uçtan uca senaryonun bütünlüğü |
+| Erişim matrisi | Her rolün hangi adresi açabildiği |
+| Kurumlar arası izolasyon | Başka kurumun kaydına erişilememesi |
+| Güvenlik regresyonları | Kapatılmış bir açığın geri gelmemesi |
+| Mimari bekçiler | Katman ve yetki kurallarının bozulmaması |
+| Hesap motoru | Bilinen girdiye beklenen çıktı |
+| Asistan | Araç kapsamı, kota, rıza kapısı, hata yolu |
+| Özellik testleri | Deneme, test, plan, yoklama, veli ve kurum akışları |
 
-Testler için ayrı bir yapılandırma kullanılır; test koşusu harici servislere ve üretim veritabanına bağlanmaz. Kritik hata düzeltmeleri, düzeltmeden önce başarısız olan bir testle sabitlenir.
+Testler bellek içi SQLite ile çalışır; dış servislere ve canlı veritabanına bağlanmaz. Göç uyumu için aynı paket ayrıca PostgreSQL üzerinde de koşulur. Bağımlılıklar bilinen açıklara karşı taranır.
+
+Yük testi ve bağımsız sızma testi henüz yapılmamıştır.
 
 ---
 
 ## Dağıtım
 
-- Yapılandırma tamamen ortam değişkenlerinden okunur; gizli anahtarlar depoya girmez.
-- Statik dosyalar toplanır ve üretimde ayrı servis edilir; yüklenen dosyalar S3 uyumlu depolamaya yönlendirilebilir.
-- Veritabanı motoru yapılandırmayla değiştirilebilir (PostgreSQL üretim, SQLite yerel/test).
-- PaaS dağıtımı için süreç tanımı ve platform yapılandırması depoda tutulur.
-- Mobil erişim, ayrı bir mobil uygulama yazmak yerine Android TWA / Capacitor kabuğuyla sağlanır — tek kod tabanı korunur.
-- Ekip ortak bir geliştirme veritabanı kullandığından migration üretme yetkisi tek kişide tutulur; diğerleri yalnızca uygular. Bu, aynı numarayı alan çakışan migration'ları önlemek için konulmuş bir süreç kuralıdır.
+- Uygulama yönetilen bir platformda (PaaS) çalışır. Süreç tanımı `Procfile` dosyasındadır; konteyner imajı kullanılmaz.
+- Veritabanı yönetilen PostgreSQL'dir. Yüklenen dosyalar S3 uyumlu depolamada, statik dosyalar uygulamanın içinden (WhiteNoise) sunulur.
+- Ayarlar ortam değişkenlerinden okunur; gizli anahtarlar depoya girmez.
+- Canlıya çıkış elle onaylanır. Şema değişikliği içeren sürümden önce veritabanı kopyası alınır.
+- Günlük şifreli yedek ve zamanlanmış bakım görevleri vardır.
+- Mobil için ayrı bir uygulama yazılmamıştır; Android TWA ve Capacitor kabuk projeleri deneme aşamasındadır.
 
 ---
 
-## AI Destekli Geliştirme Süreci
+## Yapay Zekâ Destekli Geliştirme
 
-Projede AI araçları geliştirme akışının parçası; ancak "üret ve yapıştır" biçiminde değil. Uygulanan düzen:
+Kod yazımında ve incelemede yapay zekâ araçları kullanılır. Uygulanan düzen:
 
-1. **Spec önce.** Yeni bir özellik, tasarım dokümanı olarak yazılır: problem, şema değişikliği, kabul kriterleri.
-2. **Plan sonra.** Spec, sıralı ve test edilebilir görevlere bölünür.
-3. **Test-önce uygulama.** Görev başına önce başarısız test, sonra kod.
-4. **Karar kaydı.** Mimari tercihler ve gerekçeleri yazılı tutulur, böylece "neden böyle yapılmış" sorusu üç ay sonra da cevaplanabilir.
-5. **Otomatik gate'ler.** Güvenlik taraması commit'i durduran sert bir kapı; kod inceleme ve test kontrolü yumuşak uyarı olarak çalışır.
+1. **Önce belge.** Gereksinim, use case, veri modeli ve mimari kararlar yazılı tutulur.
+2. **Sonra plan.** İş, tek tek doğrulanabilir adımlara bölünür.
+3. **Testle birlikte kod.** Hata düzeltmeleri, hatayı gösteren bir testle sabitlenir.
+4. **Otomatik denetim.** Test, yetki matrisi ve mimari bekçiler yeşil olmadan iş ana dala alınmaz.
+5. **İnsan kararı.** Kapsam, canlıya çıkış ve veri değişikliği geliştiricinin onayına bağlıdır.
 
-Bu düzenin gerekçesi deneyimle oluştu: AI'ın ürettiği kodun *çalışması* ile *doğru olması* farklı şeyler. Somut bir örnek, asistanın sistem talimatında vaat edilen bir aksiyonun kod tarafında hiç işlenmediğinin fark edilmesiydi — arayüz sessizce hiçbir şey yapmıyordu, hata da vermiyordu. Bu tür sessiz uyuşmazlıklar ancak çıktıyı satır satır okuyup davranışı test ederek yakalanıyor.
+Gerekçe deneyimden gelir: üretilen kodun *çalışması* ile *doğru olması* aynı şey değildir. Örneğin asistanın talimatında vaat edilen bir işlemin kodda karşılığı olmadığı bir incelemede fark edildi; arayüz hata vermeden hiçbir şey yapmıyordu.
 
 ---
 
@@ -225,11 +234,10 @@ Bu düzenin gerekçesi deneyimle oluştu: AI'ın ürettiği kodun *çalışması
 
 | Karar | Ödün | Gerekçe |
 |---|---|---|
-| Tek Django app'i | Modül sınırları zayıf | Modeller arası ilişki yoğunluğu çok yüksek; yapay app sınırı migration ve ilişki yönetimini zorlaştırırdı |
-| Sunucu taraflı render (SPA değil) | Daha az akıcı etkileşim | Küçük ekip, hızlı iterasyon, SEO ve ilk yükleme; ayrı API + istemci maliyeti bu aşamada karşılanamazdı |
-| Senkron AI çağrıları (streaming yok) | Uzun yanıtta bekleme | Karmaşıklığı düşük tutmak; asistan uzun makaleler değil kısa yönlendirmeler üretiyor |
-| Branş netlerinde JSON alanı | Alan içinde sorgulama zayıf | 11 branş için kolon açmadan yeni sınav türü eklenebiliyor |
-| Vektör benzerliği uygulama katmanında | Büyük külliyatta ölçeklenmez | Mevcut kaynak hacmi için yeterli; vektör veritabanı erken bir bağımlılık olurdu |
-| Kazanım bağlarının nullable olması | Veri bütünlüğü daha gevşek | Mevcut içeriğin kademeli etiketlenmesine izin veriyor |
-
-Bu tablo bilinçli olarak dokümanın sonunda: ödünleri gizlemek yerine yazmak, ürünü ileride devralacak kişinin en çok ihtiyaç duyacağı bilgidir.
+| Monolit | Modül sınırları kendiliğinden korunmaz | Kayıtlar çok bağlantılı, geliştirici tek; sınırları bekçi testleri korur |
+| Sunucu taraflı render | Etkileşim tek sayfa uygulaması kadar akıcı değil | Ayrı istemci ve API bakımı gerekmez |
+| Akışsız asistan yanıtı | Uzun yanıtta bekleme | Yanıtlar kısa tutulur, akış daha basit kalır |
+| Branş netlerinde JSON | Alan içinde sorgulama zayıf | Yeni sınav türü şema değişikliği istemez |
+| Benzerlik hesabı uygulamada | Büyük belge yığınında ölçeklenmez | Bugünkü hacim için ayrı vektör veritabanı gereksiz |
+| Boş kalabilen kazanım bağı | Etiketsiz içerik analize girmez | Var olan içerik kademeli etiketlenebilir |
+| Tahminde örnek nokta tablosu | Yıl değişince güncellenmesi gerekir | Hesap açıklanabilir ve test edilebilir kalır |

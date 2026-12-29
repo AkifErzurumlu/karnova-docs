@@ -1,58 +1,60 @@
-# Karnova — AI Destekli Öğrenci Bilgi ve Takip Sistemi
+# Karnova: Öğrenci Çalışma ve Takip Platformu
 
-> Dershaneler ve özel öğretim kurumları için geliştirilen, yapay zeka destekli bütünleşik bir Öğrenci Bilgi Sistemi (OBS).
-> Öğrenci takibi, deneme sınavı analizi, yoklama, rehberlik ve veli iletişimini tek çatı altında toplar; üzerine her öğrenciye özel bir AI mentor katmanı ekler.
+> LGS ve YKS'ye hazırlanan öğrenci ile öğretmenini, rehberini, velisini ve kurumunu aynı veride buluşturan web uygulaması.
+> Çalışma planı, deneme analizi, kazanım takibi, yoklama ve veli bilgilendirmesi tek yerdedir.
 
-**Bu depo, projenin genel mimarisini ve mühendislik yaklaşımını belgeler.** Kaynak kod, ticari bir ürün olduğu için özel bir depoda tutulmaktadır — teknik değerlendirme amacıyla erişim veya kod üzerinden gezinti sağlanabilir.
+**Bu depo, projenin mimarisini ve mühendislik yaklaşımını belgeler.** Kaynak kod özel bir depoda tutulur.
+
+**Durum (30 Aralık 2026):** Uygulama canlı ortamda çalışıyor, herkese açık kayıt kapalı. Pilot uygulama henüz başlamadı; bu belgede gerçek kullanıcıya dayanan bir sonuç yoktur.
 
 ---
 
 ## Problem
 
-Üniversitelerin ve okulların bir öğrenci bilgi sistemi vardır: notlar, devamsızlık, ders programı, danışmanlık tek yerdedir. Dershaneler ise hâlâ büyük ölçüde kâğıt, WhatsApp grupları ve dağınık Excel dosyalarıyla yönetiliyor. Deneme netleri bir dosyada, yoklama defterde, veli iletişimi mesaj grubunda. Sonuç: "bu öğrenci nerede geride?" sorusu elle veri karıştırarak cevaplanıyor.
+Sınava hazırlanan bir öğrencinin bilgisi dağınıktır: deneme netleri bir dosyada, yoklama defterde, ödev mesaj grubunda, çalışma planı kâğıtta. "Bu öğrenci hangi konuda geride ve sırada ne yapmalı?" sorusu, her seferinde elle veri toplanarak cevaplanır.
 
-Karnova bu operasyonu dijitalleştirir, ama klasik bir kayıt sisteminden farklı olarak verinin üstüne bir yorumlama katmanı koyar:
+Karnova bu kayıtları tek yerde toplar ve bir sonraki adıma bağlar:
 
-| Klasik OBS | Karnova |
+| Kayıt tutan sistem | Karnova |
 |---|---|
-| Veriyi saklar | Veriyi saklar **ve yorumlar** ("son 3 denemede matematikte düşüş trendi") |
-| Öğrenci sadece görüntüler | Öğrenciye özel AI mentor: çalışma programı, konu önerisi, soru çözümü |
-| Yönetici rapor çeker | Sınıf/şube bazlı zayıflık analizi ve öneri |
-| Statik | **Projeksiyon**: mevcut gidişle öğrencinin gireceği puan/sıralama bandı |
+| Deneme netini saklar | Net değişimini, zayıf dersleri ve konuları gösterir |
+| Öğrenci yalnızca görüntüler | Öğrenci "Bugün" ekranında sıradaki işini görür ve tamamlar |
+| Öğretmen rapor çeker | Öğretmen test sonucundan doğrudan görev verebilir |
+| Konu adı serbest metindir | Soru, test ve ilerleme kayıtları ortak kazanım listesine bağlanabilir |
 
 ---
 
-## Roller ve Yetkilendirme
+## Roller
 
-Sistem beş rolü ayrı arayüz ve yetki setiyle destekler. Her kullanıcıya bağlı bir profil kaydı vardır; rol bu profildeki alan üzerinden çözümlenir.
+Kurum tarafında beş rol vardır; her birinin arayüzü ve yetkisi ayrıdır.
 
-| Rol | Yetki alanı |
+| Rol | Yapabildikleri |
 |---|---|
-| **Öğrenci** | AI mentor, deneme analizi ve projeksiyon, quiz, çalışma programı, hedef takibi |
-| **Öğretmen** | Kurs ve materyal yönetimi, sınıf analitiği, risk altındaki öğrenci tespiti, yoklama |
-| **Kurum Yöneticisi** | Şube/sınıf tanımı, deneme sınavı oluşturma, Excel ile toplu sonuç yükleme, kurum geneli istatistik |
-| **Rehber Öğretmen** | Rehberlik notu, sınıf/öğrenci analizi, eksik konu takibi |
-| **Veli** | Kendi çocuğunun gelişim grafikleri, devamsızlık ve bildirimleri |
+| **Öğrenci** | Günlük plan, takvim, konu çalışma, deneme ve hedef takibi, süreli test, tekrar kartları, notlar |
+| **Öğretmen** | Süreli test hazırlama, test sonucundan görev verme, sınıf ve kazanım görünümü, yoklama, içerik |
+| **Rehber öğretmen** | Görüşme kaydı, öğrenci planı, haftalık rapor, eksik konu takibi |
+| **Veli** | Bağlı olduğu çocuğun gelişimi, planı, raporları ve izinleri |
+| **Kurum yöneticisi** | Sınıf, öğretmen, öğrenci ve program yönetimi, deneme tanımlama, toplu içe aktarma |
 
-Her kurum izole bir veri alanıdır: şubeleri, öğretmenleri, öğrencileri ve deneme sonuçları yalnızca kendisine aittir. Bu izolasyon uygulama katmanında zorunlu tutulur ve regresyon testleriyle korunur — ayrıntı için [ARCHITECTURE.md](ARCHITECTURE.md#çok-kiracılı-izolasyon).
+Platformun kendi yönetimi ayrı bir uygulamadadır (`platform_admin`); kurum rolleri bu panele giremez.
+
+Kurumların verisi birbirinden ayrıdır. Ayrıntı: [ARCHITECTURE.md](ARCHITECTURE.md#kurumlar-arası-izolasyon).
 
 ---
 
 ## Ana Modüller
 
-**Kurumsal yönetim** — Kurum → şube/sınıf → öğrenci/öğretmen ataması hiyerarşisi. Katılım kodu ile sınıfa dahil olma. Günlük yoklama (var/yok/geç/izinli), devam yüzdesi, olumsuz durumda öğrenciye ve velisine otomatik bildirim.
+**Çalışma ve plan.** "Bugün" ekranı, haftalık takvim, konu bazlı çalışma alanı, odak sayacı, tekrar kartları, defter ve soru takibi.
 
-**Deneme sınavı ve projeksiyon motoru** — LGS, TYT ve AYT sınav türleri ayrı ayrı desteklenir; net, puan ve sıralama her tür için hesaplanır. Sonuçlar tek tek veya Excel ile toplu girilebilir (konu bazlı yanlış analizi dahil). Projeksiyon motoru, öğrencinin geçmiş denemelerinden en küçük kareler yöntemiyle eğim çıkarıp bir tahmin bandı üretir. Motor **tamamen deterministiktir** — AI çağrısı yapmaz, dolayısıyla hızlı, ücretsiz ve tekrar üretilebilirdir. Puan ve sıralama tabloları uydurma değil, resmî 2025 verilerinden türetilmiştir.
+**Deneme analizi.** TYT, AYT ve LGS ayrı ele alınır. Sonuçlar tek tek ya da Excel ile girilir; ders ve konu kırılımı, denemeler arası karşılaştırma ve hedefe uzaklık gösterilir. Yeterli deneme varsa hesap motoru bir net ve sıralama tahmini üretir. Motor yapay zekâ kullanmaz, aynı veriye her zaman aynı sonucu verir ve sonucu arayüzde "tahmin" olarak etiketler.
 
-**AI mentor** — Kullanıcının mesajı, maliyetsiz bir anahtar kelime yönlendiricisiyle uygun ajana iletilir (ders anlatımı, rehberlik, sınav yorumu, çalışma programı, yönetim, navigasyon, dil pratiği, oyunlaştırma). Ajanlar veritabanından gerçek zamanlı veri çekmek için function-calling araçları kullanır; öğrenci araçları o kullanıcıya sabitlenmiştir, başka bir öğrencinin verisine erişemez.
+**Süreli test ve görev.** Öğretmen testi elle ya da Word dosyasından kurar, soruya kazanım bağlar. Sonuç ekranından zorlanan öğrencilere görev açılabilir.
 
-**Kaynak bazlı öğrenme (RAG)** — Kullanıcı kendi PDF/Word/PowerPoint/TXT dosyalarını yükler; içerik parçalara bölünür, vektörleştirilir ve AI yalnızca o kaynaklardan, benzerlik ve güven skoruna dayanarak cevap üretir.
+**Sınıf ve kurum.** Sınıf, öğretmen ve öğrenci ataması, ders programı, günlük yoklama, duyuru ve bildirim.
 
-**Kurs ve içerik** — Kurs/materyal (metin, görsel, video, quiz, doküman), ilerleme takibi, tartışma forumu, şube duvarı. Anti-kopya amaçlı Sokratik mod: AI cevabı doğrudan vermez, öğrenciyi yönlendirir.
+**Veli.** Çocuğun deneme gelişimi, planı ve haftalık raporu; öğretmenle mesajlaşma; izin yönetimi.
 
-**Oyunlaştırma** — Puan, rozet, çalışma serisi, günlük görev, yetenek ağacı, liderlik tablosu.
-
-**Veli paneli** — Çocuğun sınav türüne göre ayrılmış net gelişim grafikleri, devamsızlık ve bildirimler.
+**Yapay zekâ asistanı.** Öğrencinin ya da personelin kendi yetkisi içindeki kayıtlara bakarak soru cevaplayan yardımcı bir bileşendir. Öğrencide açılması için rıza gerekir. Uygulamanın öbür bölümleri asistan olmadan da çalışır.
 
 ---
 
@@ -60,58 +62,79 @@ Her kurum izole bir veri alanıdır: şubeleri, öğretmenleri, öğrencileri ve
 
 | Katman | Teknoloji |
 |---|---|
-| Backend | Python 3.14, Django 6 |
-| Veritabanı | PostgreSQL (serverless); yapılandırmayla SQLite/MySQL'e düşülebilir |
-| Yapay zeka | Google Gemini API (`google-genai`), model zinciri ve kota düşüşünde otomatik fallback |
-| Kimlik doğrulama | django-allauth + Google OAuth |
-| Frontend | Django Templates + Bootstrap 5 (sunucu taraflı render), AJAX uçları JSON döner |
-| Dosya işleme | PDF/DOCX/PPTX/TXT metin çıkarma, Excel içe/dışa aktarma |
-| RAG | Gemini embedding + cosine benzerlik |
-| Mobil kabuk | Android TWA ve Capacitor paketleri |
-| Dağıtım | Docker uyumlu, `Procfile` / platform yapılandırması ile PaaS dağıtımı, S3 uyumlu dosya depolama |
+| Backend | Python 3.12, Django 6.0 |
+| Veritabanı | Canlıda yönetilen PostgreSQL; testte ve yerelde SQLite |
+| Arayüz | Django Templates, Bootstrap 5, sunucu taraflı render; bazı işlemler JSON uçlarıyla |
+| Kimlik doğrulama | Django oturumu, django-allauth ile Google girişi |
+| Yapay zekâ | Google Gemini API (`google-genai`), yedek model sırası ve kullanım kotası |
+| Dosya işleme | PDF, Word ve PowerPoint'ten metin çıkarma; Excel içe ve dışa aktarma |
+| Dosya depolama | S3 uyumlu nesne depolama |
+| Dağıtım | Yönetilen uygulama platformu (PaaS), `Procfile`, gunicorn, WhiteNoise |
+| Sürekli entegrasyon | GitHub Actions: test, PostgreSQL ile test, bağımlılık taraması |
+| Mobil | Android TWA ve Capacitor kabuk projeleri (deneme aşamasında) |
 
 ---
 
-## Ölçek (mevcut durum)
+## Ölçek
 
-| Metrik | Değer |
+Sayım tarihi: **30 Aralık 2026**. Sayılar özel depodaki güncel ana daldan alınmıştır.
+
+| Ölçü | Değer |
 |---|---|
-| Veri modeli | 60 model |
-| Route | 185 |
-| Migration | 59 |
-| Otomatik test | 20 dosyada 339 test |
-| İş mantığı | ~11.500 satır view katmanı, ~1.800 satır AI araç katmanı |
+| Veri modeli | 106 (`egitim_modulu` 94, `platform_admin` 12) |
+| Adres (route) | 337, Django yönetim paneli ve üçüncü taraf paketler hariç |
+| Göç dosyası (migration) | 155 |
+| Test fonksiyonu | 338 dosyada 5.237 |
+| Görünüm katmanı | 76 dosya, yaklaşık 17.500 satır |
+| Servis katmanı | 152 dosya, yaklaşık 23.000 satır |
+| Şablon | 247 |
+
+Son tam test koşusu: 26 Aralık 2026, 5.311 test, 0 hata, 24 atlanan. Koşulan test sayısı fonksiyon sayısından fazladır, çünkü ortak test sınıfları birden çok rol için yeniden çalışır.
 
 ---
 
 ## Mühendislik Yaklaşımı
 
-**Test disiplini.** Test dosyaları özellik değil **risk** bazlı ayrılmıştır: güvenlik regresyonları, kurumlar arası izolasyon, kurum-öğrenci/öğretmen/sınıf yönetimi, projeksiyon motoru, AI asistan, dosya depolama, demo hazırlık akışı ayrı dosyalarda. Amaç, bir özellik bozulduğunda hangi sınırın ihlal edildiğini test adından okuyabilmek.
+**Yetki, matrisle sınanır.** Bir test takımı bütün adresleri gezer ve her rol için kimin neyi açabildiğini denetler. Yeni eklenen bir ekranın yetkisi unutulursa test kırılır.
 
-**Kritik akışlar için otomatik gate.** Kurumlar arası veri izolasyonu ihlallerini tarayan kontrol bir git hook'una bağlıdır; ihlal commit'i durdurur. Güvenlik sınırı, insan dikkatine değil otomasyona bırakılmıştır.
+**Mimari kurallar koda yazılıdır.** "Servis katmanı HTTP bilmez", "bir görünüm başka görünümü içe aktarmaz" gibi kurallar bekçi testleriyle korunur. Eski borç sayılıdır ve artmasına izin verilmez.
 
-**AI destekli geliştirme — kod üretimi değil, süreç.** Geliştirme akışında AI ajanları kullanılır; ancak özellikler önce spec ve plan dokümanı olarak yazılır, test-önce ilerlenir, mimari kararlar karar kayıtlarına düşülür. Üretilen çıktı doğrulanmadan projeye girmez. Bu yaklaşımın somut karşılığı için [ARCHITECTURE.md](ARCHITECTURE.md#ai-destekli-geliştirme-süreci) bölümüne bakılabilir.
+**Hesap ile yapay zekâ ayrıdır.** Net, sıralama ve ilerleme hesapları deterministik koddadır. Asistan bu sonuçları okur, üretmez.
 
-**Maliyet bilinci.** AI çağrıları günlük kullanım sayacıyla sınırlandırılır ve yalnızca gerçek model çağrıları sayılır; deterministik kısayollar (navigasyon, istatistik, projeksiyon) sayaca dahil edilmez. Projeksiyon motorunun AI'dan bağımsız tutulması bilinçli bir mimari karardır: en çok kullanılan özellik, en pahalı bağımlılığa bağlanmamıştır.
+**Kişisel veri azaltılır.** Öğrencide asistan rıza kapısının arkasındadır; asistan yazışmaları süre dolunca silinir; hesap silme talebi akışı vardır.
+
+**Yapay zekâ destekli geliştirme.** Kod yazımında yapay zekâ araçları kullanılır. Özellikler önce belge ve plan olarak yazılır, çıktı test ve inceleme olmadan ana dala alınmaz. Ayrıntı: [ARCHITECTURE.md](ARCHITECTURE.md#yapay-zekâ-destekli-geliştirme).
 
 ---
 
 ## Ekran Görüntüleri
 
-<!-- TODO: 3-4 ekran görüntüsü ekle: (1) öğrenci dashboard + projeksiyon kartı,
-     (2) deneme analizi grafikleri, (3) AI mentor sohbeti, (4) kurum/sınıf analitiği.
-     Dosyaları screenshots/ klasörüne koy ve buradan ![...](screenshots/ad.png) ile göster. -->
+Görüntüler yerel ortamda, tamamı uydurma demo verisiyle alınmıştır.
 
-_Eklenecek._
+**Öğrenci, Bugün.** Sıradaki iş, nedeni ve haftalık çalışma ritmi.
+
+![Öğrencinin Bugün ekranı: sıradaki görev, haftalık çalışma süresi ve günlük ilerleme](screenshots/01-ogrenci-bugun.png)
+
+**Öğrenci, deneme analizi.** Net eğrisi ve ders kırılımı.
+
+![Deneme analizi ekranı: beş TYT denemesinin net eğrisi ve ders kırılımı](screenshots/02-deneme-analizi.png)
+
+**Öğretmen, test sonuçları.** Hangi soruda zorlanıldığı; öğrenci sıralaması yapılmaz.
+
+![Test sonuçları ekranı: soru bazında doğru sayısı ve en çok yanlış yapılan soru](screenshots/03-test-sonuclari.png)
+
+**Veli.** Çocuğun haftası, son deneme ve öneri.
+
+![Veli ekranı: çalışılan gün, son deneme neti ve hedefe kalan net](screenshots/04-veli-paneli.png)
 
 ---
 
-## Geliştirme Ekibi
+## Geliştirme
 
-Üç kişilik bir ekiple geliştirilmektedir. Bu depodaki mimari ve dokümantasyon, projenin **backend ve AI** tarafının sorumlusu tarafından hazırlanmıştır: veri modeli, rol/kurum yetkilendirme mimarisi, projeksiyon motoru ve AI katmanı.
+Proje Mayıs 2026'da üç kişilik bir ekiple başladı. Ağustos 2026'dan beri tek geliştirici tarafından sürdürülüyor.
 
 ---
 
 ## Ayrıntılı Mimari
 
-Katman katman mimari, veri modeli grupları, istek yaşam döngüsü, izolasyon stratejisi ve AI tasarım kararları için: **[ARCHITECTURE.md](ARCHITECTURE.md)**
+Katmanlar, veri modeli, izolasyon, hesap motoru, asistan ve test stratejisi: **[ARCHITECTURE.md](ARCHITECTURE.md)**
